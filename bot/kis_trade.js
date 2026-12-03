@@ -8,8 +8,8 @@ async function main(opt={}){
   const st=opt.state||JSON.parse(fs.readFileSync(path.join(__dirname,'..','paper','state.json'),'utf8'));
   const kis=opt.kis||KIS.load();const A=cfg.assets;const out=[];const say=m=>{out.push(m);console.log(m)};
   say(`[${kis.c.mode==='demo'?'모의':'실전'}] ${live?'실제 주문':'확인만 (주문 안 냄)'} · 목표 보유: ${st.targetName} (자료 ${st.dataUntil})`);
-  const excgs=[...new Set(Object.values(A).map(a=>a.주문거래소))];let held=[];
-  for(const e of excgs){for(const h of await kis.balance(e))if(A[h.symb])held.push({...h,excg:e})}
+  // 실전은 NASD 한 번이 미국 전체라 거래소별로 따로 물으면 두 번 셈 → balanceUS 사용 (2026-12 고침)
+  let held=[];for(const h of await kis.balanceUS())if(A[h.symb])held.push({...h,excg:A[h.symb].주문거래소});
   say('현재 잔고: '+(held.map(h=>h.symb+' '+h.qty+'주').join(', ')||'없음'));
   const plan=[];
   for(const h of held)if(h.symb!==st.target){const px=await kis.price(A[h.symb].시세거래소,h.symb);plan.push({side:'sell',symb:h.symb,qty:h.sellable,price:px})}

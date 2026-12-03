@@ -35,8 +35,10 @@ Say ('프로그램 위치: ' + $Prog)
 # 3) 이 컴퓨터에서 시험 (가짜 한투 서버, 실제 주문 없음)
 if(-not $NoTest){
   Say '이 컴퓨터에서 시험 중 (1분 정도)...'
+  $env:BROKER = 'ls'
   $o1 = & $NodeExe (Join-Path $Prog 'bot\live\test_live.js') | Select-Object -Last 1; $e1 = $LASTEXITCODE
   $o2 = & $NodeExe (Join-Path $Prog 'bot\live\test_day.js') | Select-Object -Last 1; $e2 = $LASTEXITCODE
+  Remove-Item Env:BROKER
   $o3 = & $NodeExe (Join-Path $Prog 'bot\test_kis.js') | Select-Object -Last 1; $e3 = $LASTEXITCODE
   Say ('  주간 규칙 시험: ' + $o1)
   Say ('  단타 시험: ' + $o2)

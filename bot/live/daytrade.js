@@ -3,7 +3,7 @@
 // 규칙(설정 "단타"): 9:30~10:00(시작분) 최고가를 넘고 어제 종가보다 높으면 매수(하루 1번, 14:30 전까지)
 //   팔기: 목표 +1.5% / 손절 -0.75%(또는 장 시작 30분 최저가 아래) / 15:50 무조건 정리. 신호는 나스닥 추종, 주문은 큐큐큐엠
 // 실전에서는 설정 "단타.실전허용": true 가 아니면 주문 없이 '가상 기록'만 남김. 수수료(사고팔 때 각 0.25%)를 빼고 남는지 보려는 것
-const path=require('path');const C=require('./core.js'),S=require('./store.js');const {KIS,sleep}=require('../kis.js');const {execOrder}=require('./exec.js');
+const path=require('path');const C=require('./core.js'),S=require('./store.js');const {sleep}=require('../kis.js');const BR=require('../broker.js');const {execOrder}=require('./exec.js');
 const hm=x=>{const [h,m]=x.split(':');return +h*60+(+m)};
 const won=x=>Math.round(x).toLocaleString('ko-KR')+'원';
 async function main(opt={}){
@@ -12,12 +12,12 @@ async function main(opt={}){
   const rule=s.규칙.find(r=>r.종류==='단타');if(!rule||!cfg){say('단타 규칙이 설정에 없음');return {skipped:'없음'}}
   let t=C.et(now());if(t.dow<1||t.dow>5){say('주말이라 쉼');return {skipped:'주말'}}
   if(t.hm>=16*60){say('오늘 장이 끝나서 쉼');return {skipped:'장 끝'}}
-  const virtual=!s.자동주문||(mode==='real'&&!cfg.실전허용);
-  const kis=opt.kis||KIS.loadMode(mode);const sf=path.join(dir,'daytrade_'+mode+'.json');const st=S.rj(sf,{days:{}});
+  const virtual=!s.자동주문||s.가상주문===true||(mode==='real'&&!cfg.실전허용);
+  const kis=opt.kis||BR.load(s,mode);const exf=p.exch.replace(/\.json$/,'_'+(kis.broker||'kis')+'.json');const sf=path.join(dir,'daytrade_'+mode+'.json');const st=S.rj(sf,{days:{}});
   if(st.days[t.date]&&st.days[t.date].done){say('오늘 단타는 이미 끝남');return {skipped:'끝남'}}
   const poll=(opt.pollSec??20)*1000,orEnd=9*60+30+(cfg.시작분||30),entryEnd=hm(cfg.진입마감||'14:30'),exitAt=hm(cfg.청산||'15:50');
   const sig=cfg.신호상품||'QQQ',tw=cfg.주문상품||'QQQM';
-  const EXC=S.rj(p.exch,{});for(const k of [sig,tw])if(!EXC[k]){EXC[k]=await kis.resolve(k);delete EXC[k].price;S.wj(p.exch,EXC)}
+  const EXC=S.rj(exf,{});for(const k of [sig,tw])if(!EXC[k]){EXC[k]=await kis.resolve(k);delete EXC[k].price;S.wj(exf,EXC)}
   const D={date:t.date,mode,virtual,hi:null,lo:null,base:null,ticks:0,entry:null,exit:null,why:null,pnlKRW:0};st.days[t.date]=D;
   say('== 단타 시작 '+t.date+(virtual?' (가상 기록만 — 주문 안 냄)':' (모의투자 주문)'));
   while(C.et(now()).hm<9*60+30)await wait(60000);

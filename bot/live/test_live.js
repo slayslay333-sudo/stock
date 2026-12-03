@@ -1,6 +1,8 @@
 // 자동매매(규칙별 장부) 전체 시험 — 가짜 한투 서버 사용, 실제 계좌·인터넷 필요 없음
 const fs=require('fs'),os=require('os'),path=require('path');
-const M=require('../mock_kis.js');const {KIS}=require('../kis.js');const C=require('./core.js');const R=require('./run.js');const S=require('./store.js');
+const BROKER=process.env.BROKER||'kis';const M=require(BROKER==='ls'?'../mock_ls.js':'../mock_kis.js');const {KIS}=require('../kis.js');const {LS}=require('../ls.js');
+const isOrder=x=>BROKER==='ls'?x.path==='/overseas-stock/order'&&x.body.COSAT00301InBlock1.OrdPtnCode!=='08':x.path.endsWith('/order');
+const isCancel=x=>BROKER==='ls'?x.path==='/overseas-stock/order'&&x.body.COSAT00301InBlock1.OrdPtnCode==='08':x.path.endsWith('order-rvsecncl');const C=require('./core.js');const R=require('./run.js');const S=require('./store.js');
 let fail=0,n=0;const ok=(c,m)=>{n++;console.log((c?'통과':'실패')+' · '+m);if(!c)fail++};
 const W=JSON.parse(fs.readFileSync(path.join(__dirname,'..','data','weekly.json'),'utf8'));
 const ORIG=['QQQ','SPY','GLD','TLT'];
@@ -15,8 +17,8 @@ function mkDaily(k,{scale=1,drift=0.002,until='2026-12-07',drift2=null,from2='99
   return out}
 const tmp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'at'));
 const NOW=new Date('2026-12-08T15:10:00Z'); // 미국 화요일 10:10
-function setup(dir,ch={}){const s=JSON.parse(fs.readFileSync(path.join(__dirname,'settings.example.json'),'utf8'));Object.assign(s,{자동주문:true},ch);fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify(s))}
-const mk=(srv,mode)=>new KIS({mode,baseUrl:srv.url,appkey:'k',appsecret:'s',cano:'12345678',prdt:'01',tokenFile:path.join(os.tmpdir(),'t_'+Math.random()+'.json'),gap:0});
+function setup(dir,ch={}){const s=JSON.parse(fs.readFileSync(path.join(__dirname,'settings.example.json'),'utf8'));Object.assign(s,{자동주문:true,증권사:BROKER},ch);fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify(s))}
+const mk=(srv,mode)=>{const c={mode,baseUrl:srv.url,appkey:'k',appsecret:'s',cano:'12345678',prdt:'01',tokenFile:path.join(os.tmpdir(),'t_'+Math.random()+'.json'),gap:0};return BROKER==='ls'?new LS(c):new KIS(c)};
 const quiet=async f=>{const l=console.log;console.log=()=>{};try{return await f()}finally{console.log=l}};
 const daily=(o)=>Object.fromEntries(ORIG.map(k=>[k,mkDaily(k,o)]));
 const ledSum=L=>{const s={};for(const id in L.rules)for(const [k,q] of Object.entries(L.rules[id].pos||{}))s[k]=(s[k]||0)+q;return s};
@@ -54,7 +56,7 @@ const ledCash=L=>Object.values(L.rules).reduce((a,x)=>a+x.cash,0);
   const dir=tmp();setup(dir);
   const s1=await M.start({mode:'demo',cash:10000,daily:daily()});const k1=mk(s1,'demo');
   let r=await quiet(()=>R.main({dir,kis:k1,now:NOW,check:true,noLock:true}));
-  ok(!s1.seen.some(x=>x.path.endsWith('/order'))&&r.plan.length>0&&fs.existsSync(path.join(dir,'check.json')),'지금확인: 계획만 보여 주고 주문은 안 냄 (계획 '+r.plan.length+'건)');
+  ok(!s1.seen.some(x=>isOrder(x))&&r.plan.length>0&&fs.existsSync(path.join(dir,'check.json')),'지금확인: 계획만 보여 주고 주문은 안 냄 (계획 '+r.plan.length+'건)');
   ok(!fs.existsSync(path.join(dir,'ledger_demo.json')),'지금확인은 장부도 만들지 않음');
   const cash0=s1.acct.cash;
   r=await quiet(()=>R.main({dir,kis:k1,now:NOW,noLock:true,pollMs:1,tries:2}));
@@ -64,10 +66,10 @@ const ledCash=L=>Object.values(L.rules).reduce((a,x)=>a+x.cash,0);
   ok(Math.abs(Lf.budgetUSD*Lf.fx-3000000)<1,'처음 예산은 설정한 300만원만 (계좌에 돈이 더 있어도)');
   ok(Lf.rules.r10.pos.QQQM>=1&&Lf.rules.r5.pos.QQQM>=1&&Lf.rules.r5.pos.GLDM>=1,'나스닥 보유·반반 규칙이 싼 상품(큐큐큐엠·지엘디엠)으로 삼');
   ok(Object.values(Lf.rules).every(x=>x.cash>=-1e-9),'어느 규칙 장부도 현금이 마이너스가 아님');
-  const ordersSent=s1.seen.filter(x=>x.path.endsWith('/order')).length;
+  const ordersSent=s1.seen.filter(x=>isOrder(x)).length;
   ok(r.orders.every(o=>o.side!=='buy'||s1.orders.find(x=>x.odno===o.odno).px<=r.Q[o.sym]*1.0101),'매수 지정가는 현재가+1% 이내');
   r=await quiet(()=>R.main({dir,kis:k1,now:NOW,noLock:true,pollMs:1,tries:2}));
-  ok(s1.seen.filter(x=>x.path.endsWith('/order')).length===ordersSent,'같은 날 다시 돌려도 주문 안 냄 (이미 목표대로)');
+  ok(s1.seen.filter(x=>isOrder(x)).length===ordersSent,'같은 날 다시 돌려도 주문 안 냄 (이미 목표대로)');
   r=await quiet(()=>R.main({dir,kis:k1,now:new Date('2026-12-12T15:10:00Z'),noLock:true}));ok(r.skipped,'장 시간이 아니면 건너뜀');
   // 누가 직접 팔면 멈춤
   s1.acct.pos.QQQM-=1;threw=null;try{await quiet(()=>R.main({dir,kis:k1,now:NOW,noLock:true}))}catch(e){threw=e.message}
@@ -78,18 +80,18 @@ const ledCash=L=>Object.values(L.rules).reduce((a,x)=>a+x.cash,0);
   // 절반만 체결 → 나머지 취소, 장부는 체결된 만큼만
   const d2=tmp();setup(d2);const s2=await M.start({mode:'demo',cash:10000,daily:daily(),fillMode:'half'});const k2=mk(s2,'demo');
   r=await quiet(()=>R.main({dir:d2,kis:k2,now:NOW,noLock:true,pollMs:1,tries:1}));const L2f=S.rj(path.join(d2,'ledger_demo.json'));
-  ok(s2.seen.some(x=>x.path.endsWith('order-rvsecncl'))&&Object.entries(ledSum(L2f)).every(([k,q])=>s2.acct.pos[k]===q),'일부만 체결되면 나머지 취소하고 장부는 체결된 만큼만');
+  ok(s2.seen.some(x=>isCancel(x))&&Object.entries(ledSum(L2f)).every(([k,q])=>s2.acct.pos[k]===q),'일부만 체결되면 나머지 취소하고 장부는 체결된 만큼만');
   ok(Math.abs((10000-s2.acct.cash)-(L2f.budgetUSD-ledCash(L2f)))<0.05,'일부 체결 때도 돈 계산 맞음');
-  s2.st.fillMode='all';const nBefore=s2.seen.filter(x=>x.path.endsWith('/order')).length;
+  s2.st.fillMode='all';const nBefore=s2.seen.filter(x=>isOrder(x)).length;
   await quiet(()=>R.main({dir:d2,kis:k2,now:NOW,noLock:true,pollMs:1,tries:1}));const L2g=S.rj(path.join(d2,'ledger_demo.json'));
-  ok(s2.seen.filter(x=>x.path.endsWith('/order')).length>nBefore&&Object.entries(ledSum(L2g)).every(([k,q])=>s2.acct.pos[k]===q)&&L2g.rules.r10.pos.QQQM===2,'다음 실행 때 못 산 만큼 채워 삼 (팔지 않고 더 사기만)');s2.srv.close();
+  ok(s2.seen.filter(x=>isOrder(x)).length>nBefore&&Object.entries(ledSum(L2g)).every(([k,q])=>s2.acct.pos[k]===q)&&L2g.rules.r10.pos.QQQM===2,'다음 실행 때 못 산 만큼 채워 삼 (팔지 않고 더 사기만)');s2.srv.close();
   // 주문 결과를 못 찾으면 멈추고, 다음 실행 때 체결 내역으로 맞춤 (두 번 사지 않게)
   const d8=tmp();setup(d8);const s8=await M.start({mode:'demo',cash:10000,daily:daily()});s8.st.hideFills=true;const k8=mk(s8,'demo');
   threw=null;try{await quiet(()=>R.main({dir:d8,kis:k8,now:NOW,noLock:true,pollMs:1,tries:1}))}catch(e){threw=e.message}
-  const n8=s8.seen.filter(x=>x.path.endsWith('/order')).length;
+  const n8=s8.seen.filter(x=>isOrder(x)).length;
   ok(threw&&threw.includes('확인하지 못해')&&n8===1&&S.rj(path.join(d8,'ledger_demo.json')).needsCheck,'주문 결과를 확인 못 하면 더 주문하지 않고 멈춤');
   threw=null;try{await quiet(()=>R.main({dir:d8,kis:k8,now:NOW,noLock:true,pollMs:1,tries:1}))}catch(e){threw=e.message}
-  ok(threw&&threw.includes('아직 확인하지 못했')&&s8.seen.filter(x=>x.path.endsWith('/order')).length===n8,'확인될 때까지는 다음 실행도 주문 안 냄');
+  ok(threw&&threw.includes('아직 확인하지 못했')&&s8.seen.filter(x=>isOrder(x)).length===n8,'확인될 때까지는 다음 실행도 주문 안 냄');
   s8.st.hideFills=false;await quiet(()=>R.main({dir:d8,kis:k8,now:NOW,noLock:true,pollMs:1,tries:1}));const L8=S.rj(path.join(d8,'ledger_demo.json'));
   ok(!L8.needsCheck&&Object.entries(ledSum(L8)).every(([k,q])=>s8.acct.pos[k]===q)&&s8.acct.pos.QQQM===5,'확인되면 장부에 반영하고 나머지만 주문 (두 번 사지 않음)');s8.srv.close();
 
@@ -106,21 +108,30 @@ const ledCash=L=>Object.values(L.rules).reduce((a,x)=>a+x.cash,0);
   // 실전 안전장치
   const d4=tmp();setup(d4,{모드:'real'});const s4=await M.start({mode:'real',cash:10000,daily:daily()});const k4=mk(s4,'real');
   threw=null;try{await quiet(()=>R.main({dir:d4,kis:k4,now:NOW,noLock:true}))}catch(e){threw=e.message}
-  ok(threw&&threw.includes('실전확인')&&!s4.seen.some(x=>x.path.endsWith('/order')),'실전 모드는 확인 문구가 없으면 주문 안 냄');
+  ok(threw&&threw.includes('실전확인')&&!s4.seen.some(x=>isOrder(x)),'실전 모드는 확인 문구가 없으면 주문 안 냄');
   setup(d4,{모드:'real',실전확인:R.PHRASE});r=await quiet(()=>R.main({dir:d4,kis:k4,now:NOW,noLock:true,pollMs:1,tries:2}));
-  const o4=s4.seen.filter(x=>x.path.endsWith('/order'));
-  ok(o4.length>0&&o4.every(x=>['TTTT1002U','TTTT1006U'].includes(x.tr)&&x.body.ORD_DVSN==='00'),'실전: 확인 문구가 있으면 실전 코드·지정가로 주문');
-  ok(s4.seen.filter(x=>x.path.endsWith('inquire-balance')).every(x=>x.q.OVRS_EXCG_CD==='NASD'),'실전 잔고는 미국 전체(NASD) 한 번만 물음 (두 번 세지 않게)');s4.srv.close();
+  const o4=s4.seen.filter(x=>isOrder(x));
+  if(BROKER==='kis'){ok(o4.length>0&&o4.every(x=>['TTTT1002U','TTTT1006U'].includes(x.tr)&&x.body.ORD_DVSN==='00'),'실전: 확인 문구가 있으면 실전 코드·지정가로 주문');
+    ok(s4.seen.filter(x=>x.path.endsWith('inquire-balance')).every(x=>x.q.OVRS_EXCG_CD==='NASD'),'실전 잔고는 미국 전체(NASD) 한 번만 물음 (두 번 세지 않게)')}
+  else ok(o4.length>0&&o4.every(x=>x.body.COSAT00301InBlock1.OrdprcPtnCode==='00'&&['81','82'].includes(x.body.COSAT00301InBlock1.OrdMktCode)),'실전: 확인 문구가 있으면 지정가(00)·시장코드(81/82)로 주문');
+  s4.srv.close();
   const d5=tmp();setup(d5,{한번주문최대원:500000});const s5=await M.start({mode:'demo',cash:10000,daily:daily()});
   threw=null;try{await quiet(()=>R.main({dir:d5,kis:mk(s5,'demo'),now:NOW,noLock:true}))}catch(e){threw=e.message}
-  ok(threw&&threw.includes('상한')&&!s5.seen.some(x=>x.path.endsWith('/order')),'한 번 주문 상한을 넘으면 주문 안 냄');s5.srv.close();
+  ok(threw&&threw.includes('상한')&&!s5.seen.some(x=>isOrder(x)),'한 번 주문 상한을 넘으면 주문 안 냄');s5.srv.close();
   const d6=tmp();setup(d6);const s6=await M.start({mode:'demo',cash:10000,daily:{}});
   threw=null;try{await quiet(()=>R.main({dir:d6,kis:mk(s6,'demo'),now:NOW,noLock:true}))}catch(e){threw=e.message}
   ok(threw&&threw.includes('시세'),'새 시세를 못 받으면 멈춤');s6.srv.close();
   const d7=tmp();setup(d7);const s7=await M.start({mode:'demo',cash:0,daily:daily()});
   threw=null;try{await quiet(()=>R.main({dir:d7,kis:mk(s7,'demo'),now:NOW,noLock:true}))}catch(e){threw=e.message}
   ok(threw&&threw.includes('달러'),'계좌에 달러가 없으면 무엇을 해야 하는지 알려 주고 멈춤');s7.srv.close();
+  // 가상주문: 증권사에 주문하지 않고 장부에만 (모의투자가 미국 주식을 지원하지 않을 때)
+  const d9=tmp();setup(d9,{자동주문:false,가상주문:true,모드:'real'});const s9=await M.start({mode:'real',cash:0,daily:daily()});const k9=mk(s9,'real');
+  r=await quiet(()=>R.main({dir:d9,kis:k9,now:NOW,noLock:true}));const L9=S.rj(path.join(d9,'ledger_real_virtual.json'),null);
+  ok(L9&&!s9.seen.some(isOrder)&&Object.keys(ledSum(L9)).length>0&&!fs.existsSync(path.join(d9,'ledger_real.json')),'가상주문: 실전 키여도 주문은 하나도 안 나가고 가상 장부에만 기록');
+  ok(Math.abs(L9.budgetUSD*L9.fx-3000000)<1&&Object.values(L9.rules).every(x=>x.cash>=-1e-9),'가상주문: 계좌에 달러가 없어도 300만원으로 시작');
+  const n9=s9.seen.length;r=await quiet(()=>R.main({dir:d9,kis:k9,now:NOW,noLock:true}));
+  ok(!s9.seen.some(isOrder)&&r.plan.length===0,'가상주문: 다시 돌려도 이미 목표대로라 그대로');s9.srv.close();
   // 비밀값이 기록에 남지 않는지
   const all=[dir,d2,d3,d4].flatMap(d=>[...fs.readdirSync(d).map(f=>path.join(d,f)),...(fs.existsSync(path.join(d,'logs'))?fs.readdirSync(path.join(d,'logs')).map(f=>path.join(d,'logs',f)):[])]).filter(f=>fs.statSync(f).isFile());
   ok(all.every(f=>!/appsecret|"s"|tok\d/.test(fs.readFileSync(f,'utf8'))),'기록·장부·설정 파일에 앱키·시크릿·토큰이 없음 ('+all.length+'개 확인)');
-  console.log(fail?'\n문제 '+fail+'개 / '+n:'\n전부 통과 ('+n+'개)');process.exit(fail?1:0)})().catch(e=>{console.error(e);process.exit(1)});
+  console.log(fail?'\n문제 '+fail+'개 / '+n:'\n전부 통과 ('+n+'개'+(BROKER==='ls'?', 엘에스증권':'')+')');process.exit(fail?1:0)})().catch(e=>{console.error(e);process.exit(1)});

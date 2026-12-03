@@ -84,7 +84,7 @@ Copy-Item (Join-Path $Prog 'bot\windows\install.cmd') (Join-Path $Desk '업데�
 Say ('바탕화면 자동매매 폴더: ' + $Desk)
 Remove-Item (Join-Path $Root 'new') -Recurse -Force -ErrorAction SilentlyContinue
 Say ''
-Say '설치 끝. 다음: 바탕화면 자동매매 폴더의 "키입력"을 눌러 한투 앱키를 넣으세요.'
+Say '설치 끝. 다음: 바탕화면 자동매매 폴더의 "키입력"을 눌러 증권사 앱키를 넣으세요.'
 } catch {
   Say ''
   Say ('!! 설치 멈춤: ' + $_.Exception.Message)
